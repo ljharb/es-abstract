@@ -101,7 +101,7 @@ module.exports = function (t, year, actual) {
 
 				st.end();
 			} else {
-				return testAsyncIterator(st, GetIterator(arr, hintA), arr);
+				return testAsyncIterator(st, unwrap(GetIterator(arr, hintA)), arr);
 			}
 			return void undefined;
 		});
