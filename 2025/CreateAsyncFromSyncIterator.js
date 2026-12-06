@@ -12,12 +12,24 @@ var Call = require('./Call');
 var CreateIteratorResultObject = require('./CreateIteratorResultObject');
 var Get = require('./Get');
 var GetMethod = require('./GetMethod');
+var IteratorClose = require('./IteratorClose');
 var IteratorNext = require('./IteratorNext');
+var NormalCompletion = require('./NormalCompletion');
 var OrdinaryObjectCreate = require('./OrdinaryObjectCreate');
 
 var isIteratorRecord = require('../helpers/records/iterator-record');
 
 var SLOT = require('internal-slot');
+
+// ! NewPromiseCapability(%Promise%), without the IsConstructor check
+var newPromiseCapability = function () {
+	var capability = {};
+	capability['[[Promise]]'] = new $Promise(function (resolve, reject) {
+		capability['[[Resolve]]'] = resolve;
+		capability['[[Reject]]'] = reject;
+	});
+	return capability;
+};
 
 var $AsyncFromSyncIteratorPrototype = GetIntrinsic('%AsyncFromSyncIteratorPrototype%', true) || {
 	next: function next(value) {
@@ -29,18 +41,20 @@ var $AsyncFromSyncIteratorPrototype = GetIntrinsic('%AsyncFromSyncIteratorProtot
 
 		SLOT.assert(O, '[[SyncIteratorRecord]]'); // step 2
 
-		var argsLength = arguments.length;
-
-		return new $Promise(function (resolve) { // step 3
-			var syncIteratorRecord = SLOT.get(O, '[[SyncIteratorRecord]]'); // step 4
-			var result;
-			if (argsLength > 0) {
+		var promiseCapability = newPromiseCapability(); // step 3
+		var syncIteratorRecord = SLOT.get(O, '[[SyncIteratorRecord]]'); // step 4
+		var result;
+		try {
+			if (arguments.length > 0) {
 				result = IteratorNext(syncIteratorRecord, value); // step 5.a
 			} else { // step 6
-				result = IteratorNext(syncIteratorRecord);// step 6.a
+				result = IteratorNext(syncIteratorRecord); // step 6.a
 			}
-			resolve(AsyncFromSyncIteratorContinuation(result)); // step 8
-		});
+		} catch (e) {
+			Call(promiseCapability['[[Reject]]'], void undefined, [e]); // step 7
+			return promiseCapability['[[Promise]]'];
+		}
+		return AsyncFromSyncIteratorContinuation(result, promiseCapability, syncIteratorRecord, true); // step 8
 	},
 	'return': function () {
 		if (!$Promise) {
@@ -54,28 +68,33 @@ var $AsyncFromSyncIteratorPrototype = GetIntrinsic('%AsyncFromSyncIteratorProtot
 		var valueIsPresent = arguments.length > 0;
 		var value = valueIsPresent ? arguments[0] : void undefined;
 
-		return new $Promise(function (resolve, reject) { // step 3
-			var syncIterator = SLOT.get(O, '[[SyncIteratorRecord]]')['[[Iterator]]']; // step 4
-			var iteratorReturn = GetMethod(syncIterator, 'return'); // step 5
+		var promiseCapability = newPromiseCapability(); // step 3
+		var syncIteratorRecord = SLOT.get(O, '[[SyncIteratorRecord]]'); // step 4
+		var syncIterator = syncIteratorRecord['[[Iterator]]']; // step 5
+		var result;
+		try {
+			var iteratorReturn = GetMethod(syncIterator, 'return'); // step 6
 
-			if (typeof iteratorReturn === 'undefined') { // step 7
-				var iterResult = CreateIteratorResultObject(value, true); // step 7.a
-				Call(resolve, void undefined, [iterResult]); // step 7.b
-				return;
+			if (typeof iteratorReturn === 'undefined') { // step 8
+				var iteratorResult = CreateIteratorResultObject(value, true); // step 8.a
+				Call(promiseCapability['[[Resolve]]'], void undefined, [iteratorResult]); // step 8.b
+				return promiseCapability['[[Promise]]']; // step 8.c
 			}
-			var result;
-			if (valueIsPresent) { // step 8
-				result = Call(iteratorReturn, syncIterator, [value]); // step 8.a
-			} else { // step 9
-				result = Call(iteratorReturn, syncIterator); // step 9.a
+			if (valueIsPresent) { // step 9
+				result = Call(iteratorReturn, syncIterator, [value]); // step 9.a
+			} else { // step 10
+				result = Call(iteratorReturn, syncIterator); // step 10.a
 			}
-			if (!isObject(result)) { // step 11
-				Call(reject, void undefined, [new $TypeError('Iterator `return` method returned a non-object value.')]); // step 11.a
-				return;
-			}
+		} catch (e) {
+			Call(promiseCapability['[[Reject]]'], void undefined, [e]); // steps 7, 11
+			return promiseCapability['[[Promise]]'];
+		}
+		if (!isObject(result)) { // step 12
+			Call(promiseCapability['[[Reject]]'], void undefined, [new $TypeError('Iterator `return` method returned a non-object value.')]); // step 12.a
+			return promiseCapability['[[Promise]]']; // step 12.b
+		}
 
-			resolve(AsyncFromSyncIteratorContinuation(result)); // step 12
-		});
+		return AsyncFromSyncIteratorContinuation(result, promiseCapability, syncIteratorRecord, false); // step 13
 	},
 	'throw': function () {
 		if (!$Promise) {
@@ -89,29 +108,33 @@ var $AsyncFromSyncIteratorPrototype = GetIntrinsic('%AsyncFromSyncIteratorProtot
 		var valueIsPresent = arguments.length > 0;
 		var value = valueIsPresent ? arguments[0] : void undefined;
 
-		return new $Promise(function (resolve, reject) { // step 3
-			var syncIterator = SLOT.get(O, '[[SyncIteratorRecord]]')['[[Iterator]]']; // step 4
+		var promiseCapability = newPromiseCapability(); // step 3
+		var syncIteratorRecord = SLOT.get(O, '[[SyncIteratorRecord]]'); // step 4
+		var syncIterator = syncIteratorRecord['[[Iterator]]']; // step 5
+		var result;
+		try {
+			var throwMethod = GetMethod(syncIterator, 'throw'); // step 6
 
-			var throwMethod = GetMethod(syncIterator, 'throw'); // step 5
-
-			if (typeof throwMethod === 'undefined') { // step 7
-				Call(reject, void undefined, [value]); // step 7.a
-				return;
+			if (typeof throwMethod === 'undefined') { // step 8
+				IteratorClose(syncIteratorRecord, NormalCompletion()); // steps 8.b-8.d
+				Call(promiseCapability['[[Reject]]'], void undefined, [new $TypeError('Iterator does not have a `throw` method.')]); // step 8.g
+				return promiseCapability['[[Promise]]']; // step 8.h
 			}
-
-			var result;
-			if (valueIsPresent) { // step 8
-				result = Call(throwMethod, syncIterator, [value]); // step 8.a
-			} else { // step 9
-				result = Call(throwMethod, syncIterator); // step 9.a
+			if (valueIsPresent) { // step 9
+				result = Call(throwMethod, syncIterator, [value]); // step 9.a
+			} else { // step 10
+				result = Call(throwMethod, syncIterator); // step 10.a
 			}
-			if (!isObject(result)) { // step 11
-				Call(reject, void undefined, [new $TypeError('Iterator `throw` method returned a non-object value.')]); // step 11.a
-				return;
-			}
+		} catch (e) {
+			Call(promiseCapability['[[Reject]]'], void undefined, [e]); // steps 7, 8.d, 11
+			return promiseCapability['[[Promise]]'];
+		}
+		if (!isObject(result)) { // step 12
+			Call(promiseCapability['[[Reject]]'], void undefined, [new $TypeError('Iterator `throw` method returned a non-object value.')]); // step 12.a
+			return promiseCapability['[[Promise]]']; // step 12.b
+		}
 
-			resolve(AsyncFromSyncIteratorContinuation(result/* , promiseCapability */)); // step 12
-		});
+		return AsyncFromSyncIteratorContinuation(result, promiseCapability, syncIteratorRecord, true); // step 13
 	}
 };
 
